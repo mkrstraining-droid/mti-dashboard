@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>MTI Staff Dashboard</title>
+<meta name="claude:search" content="An internal staff dashboard app for a training company. Staff track class intakes and live pax counts, trainer schedules on a calendar, sales against yearly targets with year-on-year charts, a CRM lead board, quotation and proforma invoices with payment tracking, reminders and petty cash receipts. Clean sidebar layout with cards, tables and charts, like a small business admin panel.">
+<meta name="theme-color" content="#0e3d7e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="login" class="login hidden">
+  <form id="loginForm" class="login-card">
+    <img src="icon.svg" alt="" width="56" height="56">
+    <h1>MTI Staff Dashboard</h1>
+    <p class="muted">Sign in with your staff email</p>
+    <label>Email<input type="email" name="email" required autocomplete="username"></label>
+    <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+    <button class="btn primary" type="submit">Sign in</button>
+    <p id="loginError" class="error"></p>
+  </form>
+</div>
+
+<div id="app" class="app hidden">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand"><img src="icon.svg" alt="" width="32" height="32"><div><b>MTI</b><span>Staff Dashboard</span></div></div>
+    <nav id="nav">
+      <div class="nav-group">General</div>
+      <a href="#overview" data-route="overview"><i>◧</i>Overview</a>
+      <a href="#reminders" data-route="reminders"><i>⏰</i>Reminders &amp; diary <em id="remBadge" class="badge hidden"></em></a>
+      <div class="nav-group">Training</div>
+      <a href="#intakes" data-route="intakes"><i>👥</i>Intakes &amp; live pax</a>
+      <a href="#schedule" data-route="schedule"><i>📅</i>Trainer schedule</a>
+      <a href="#documents" data-route="documents"><i>🧾</i>Quotation &amp; proforma</a>
+      <div class="nav-group">Marketing</div>
+      <a href="#sales" data-route="sales"><i>📈</i>Sales vs target</a>
+      <a href="#crm" data-route="crm"><i>🎯</i>CRM leads</a>
+      <div class="nav-group">Finance</div>
+      <a href="#pettycash" data-route="pettycash"><i>💵</i>Petty cash <em id="pcBadge" class="badge hidden"></em></a>
+      <div class="nav-group">Admin</div>
+      <a href="#settings" data-route="settings"><i>⚙</i>Settings &amp; data</a>
+    </nav>
+    <div class="sidebar-foot">
+      <div id="syncState" class="sync"></div>
+      <div id="who" class="muted small"></div>
+    </div>
+  </aside>
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" id="menuBtn" aria-label="Menu">☰</button>
+      <h2 id="pageTitle">Overview</h2>
+      <div class="topbar-actions" id="pageActions"></div>
+    </header>
+    <div id="demoBanner" class="demo-banner hidden">Sample data. Replace it with your real records in <a href="#settings">Settings &amp; data</a>.</div>
+    <main id="view" class="view"></main>
+  </div>
+</div>
+
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-card">
+    <header><h3 id="modalTitle"></h3><button class="icon-btn" data-close aria-label="Close">✕</button></header>
+    <div id="modalBody"></div>
+  </div>
+</div>
+<div id="tooltip" class="tooltip hidden"></div>
+<div id="toast" class="toast hidden"></div>
+
+<script src="config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
