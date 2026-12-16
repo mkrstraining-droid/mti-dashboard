@@ -5,7 +5,7 @@
 import { seedData } from './seed.js';
 import { DEFAULT_COMPANY } from './catalog.js';
 
-const KINDS = ['intakes', 'salesLines', 'targets', 'leads', 'reminders', 'pettycash', 'staff', 'trainers', 'courses', 'documents', 'settings'];
+const KINDS = ['intakes', 'salesLines', 'targets', 'leads', 'reminders', 'pettycash', 'staff', 'trainers', 'courses', 'documents', 'compliance', 'settings'];
 const LS_KEY = 'mti-dashboard-db-v3';
 const listeners = new Set();
 let cache = Object.fromEntries(KINDS.map(k => [k, []]));

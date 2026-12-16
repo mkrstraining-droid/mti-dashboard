@@ -60,9 +60,17 @@ const FIELDS = {
   staff: [['name', 'Name'], ['role', 'Role / department'], ['email', 'Login email'], ['phone', 'WhatsApp number (e.g. 60123456789)']],
   trainers: [['name', 'Name'], ['phone', 'Phone'], ['expertise', 'Expertise']],
   courses: [['code', 'Course code (used in ref. no.)'], ['name', 'Course name'], ['days', 'Duration (days)', 'number'], ['category', 'Category', 'select', () => ['Scaffolding', 'Safety & Health', 'Others']],
-    ['fee', 'Fee / pax, non-HRDC (RM, excl. SST)', 'number'], ['feeHRDC', 'Fee / pax, HRDC (RM, excl. SST)', 'number'], ['hrdf', 'HRDF programme no.']],
+    ['fee', 'Fee / pax, non-HRDC (RM, excl. SST)', 'number'], ['feeHRDC', 'Fee / pax, HRDC (RM, excl. SST)', 'number'], ['hrdf', 'HRDF programme no.'],
+    ['dosh', 'DOSH reporting needed? (blank = yes for Scaffolding)', 'select', () => ['Yes', 'No']], ['ccd', 'CIDB CCD points? (blank = yes for Scaffolding)', 'select', () => ['Yes', 'No']]],
+  compliance: [
+    ['doshNotified', 'DOSH: pre-course notification sent on', 'date'], ['doshReported', 'DOSH: post-course report sent on', 'date'],
+    ['doshStatus', 'DOSH outcome', 'select', () => ['Acknowledged', 'Query / issue', 'Not needed']], ['doshRef', 'DOSH ref. / portal no.'],
+    ['ccdStatus', 'CIDB CCD application', 'select', () => ['Not applied', 'Submitted', 'Approved', 'Rejected', 'Not needed']], ['ccdSubmitted', 'CCD submitted on', 'date'],
+    ['ccdApproved', 'CCD approved on', 'date'], ['ccdPoints', 'CCD points', 'number'], ['ccdRef', 'CCD ref. / programme no.'], ['pic', 'PIC', 'select', opts('staff')],
+    ['notes', 'Notes', 'textarea'],
+  ],
 };
-const TITLES = { intakes: 'class intake', salesLines: 'monthly sales line', targets: 'target', leads: 'lead', reminders: 'reminder / diary entry', pettycash: 'petty cash claim', staff: 'staff', trainers: 'trainer', courses: 'course' };
+const TITLES = { intakes: 'class intake', salesLines: 'monthly sales line', targets: 'target', leads: 'lead', reminders: 'reminder / diary entry', pettycash: 'petty cash claim', staff: 'staff', trainers: 'trainer', courses: 'course', compliance: 'DOSH & CIDB record' };
 function openModal(title, html) { $('#modalTitle').textContent = title; $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal() { $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
@@ -152,9 +160,58 @@ function autoReminders() {
   for (const p of pend) if (p.oldest >= 3) out.push({ auto: true, type: 'Petty cash', due: tdy, title: `${p.staff}: ${p.count} receipt${p.count > 1 ? 's' : ''} not submitted`, detail: `${RM(p.amount)} · oldest ${p.oldest} days`, owner: p.staff, petty: true });
   return out;
 }
+// ---------- DOSH & CIDB CCD compliance ----------
+const cpCourse = (name) => Store.list('courses').find(c => c.name === name) || COURSES.find(c => c.name === name) || {};
+const isScaffold = (c) => c.category === 'Scaffolding';
+const doshApplies = (i) => { const c = cpCourse(i.course); return c.dosh ? c.dosh === 'Yes' : isScaffold(c); };
+const ccdApplies = (i) => { const c = cpCourse(i.course); return c.ccd ? c.ccd === 'Yes' : isScaffold(c); };
+const cpRule = (k, def) => num(Store.setting(k, def)) || def;
+const cpOf = (i) => Store.get('compliance', 'cp-' + i.id) || { id: 'cp-' + i.id, intake: i.id };
+function cpInfo(i) {
+  const c = cpOf(i), end = i.end || i.start;
+  const out = { rec: c, dosh: null, ccd: null };
+  if (doshApplies(i) && c.doshStatus !== 'Not needed') {
+    const notifyDue = addDays(i.start, -cpRule('doshNotifyDays', 14)), reportDue = addDays(end, cpRule('doshReportDays', 14));
+    const ended = daysFrom(end) < 0;
+    let label, tone, due = null, open = false;
+    if (c.doshReported) { label = c.doshStatus === 'Acknowledged' ? 'Acknowledged' : c.doshStatus === 'Query / issue' ? 'Query / issue' : 'Report sent'; tone = c.doshStatus === 'Query / issue' ? 'serious' : 'good'; }
+    else if (ended || c.doshNotified) {
+      if (ended) { due = reportDue; open = true; label = daysFrom(reportDue) < 0 ? 'Report overdue' : 'Report due ' + fmtShort(reportDue); tone = daysFrom(reportDue) < 0 ? 'critical' : 'warning'; }
+      else { label = 'Notified'; tone = 'info'; }
+    } else { due = notifyDue; open = true; label = daysFrom(notifyDue) < 0 ? 'Notification overdue' : 'Notify by ' + fmtShort(notifyDue); tone = daysFrom(notifyDue) < 0 ? 'critical' : daysFrom(notifyDue) <= 7 ? 'serious' : 'warning'; }
+    out.dosh = { label, tone, due, open, step: c.doshNotified || ended ? 'report' : 'notify' };
+  }
+  if (ccdApplies(i) && c.ccdStatus !== 'Not needed') {
+    const st = c.ccdStatus || 'Not applied';
+    const due = addDays(i.start, -cpRule('ccdApplyDays', 14));
+    if (st === 'Not applied') {
+      const late = daysFrom(due) < 0;
+      out.ccd = { label: daysFrom(i.start) < 0 ? 'Not applied' : late ? 'Apply overdue' : 'Apply by ' + fmtShort(due), tone: late ? 'critical' : daysFrom(due) <= 7 ? 'serious' : 'warning', due, open: daysFrom(i.start) >= -30 };
+    } else out.ccd = { label: st + (st === 'Approved' && c.ccdPoints ? ` · ${c.ccdPoints} pts` : ''), tone: { Submitted: 'info', Approved: 'good', Rejected: 'critical' }[st], open: false };
+  }
+  return out;
+}
+const cpIntakes = () => Store.list('intakes').filter(i => !['Cancelled', 'Postponed'].includes(i.status) && i.start && (doshApplies(i) || ccdApplies(i)));
+function cpReminders() {
+  const out = [];
+  for (const i of cpIntakes()) {
+    const x = cpInfo(i), where = `${fmtShort(i.start)} · ${i.registered || 0} pax`;
+    if (x.dosh?.open && daysFrom(x.dosh.due) <= 14 && daysFrom(x.dosh.due) >= -60)
+      out.push({ auto: true, type: 'DOSH', due: x.dosh.due, title: `DOSH ${x.dosh.step === 'notify' ? 'notification' : 'post-course report'}: ${i.course}`, detail: where, cp: i.id, owner: x.rec.pic || i.pic });
+    if (x.ccd?.open && daysFrom(x.ccd.due) <= 14 && daysFrom(i.start) >= 0)
+      out.push({ auto: true, type: 'CIDB CCD', due: x.ccd.due, title: `Apply CIDB CCD points: ${i.course}`, detail: where, cp: i.id, owner: x.rec.pic || i.pic });
+  }
+  return out;
+}
+function openCompliance(intakeId) {
+  const i = Store.get('intakes', intakeId); if (!i) return;
+  openForm('compliance', cpOf(i));
+  $('#modalTitle').textContent = `DOSH & CIDB: ${i.course} (${fmtShort(i.start)})`;
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-cp]'); if (b) openCompliance(b.dataset.cp); });
 function allReminders() {
   const manual = Store.list('reminders').filter(r => !r.done).map(r => ({ ...r, detail: [r.time, r.venue, r.notes].filter(Boolean).join(' · ') }));
-  return [...manual, ...autoReminders()].sort((a, b) => String(a.due).localeCompare(String(b.due)));
+  return [...manual, ...autoReminders(), ...cpReminders()].sort((a, b) => String(a.due).localeCompare(String(b.due)));
 }
 function pendingReceiptsByStaff() {
   const m = {};
@@ -244,7 +301,7 @@ VIEWS.overview = {
 function remRow(r) {
   const d = daysFrom(r.due);
   const tone = r.level === 'urgent' || d < 0 ? 'critical' : d <= 2 ? 'serious' : d <= 7 ? 'warning' : 'info';
-  const action = r.auto ? (r.intake ? `<button class="btn sm" data-edit="intakes:${r.intake}">Update class</button>` : r.doc ? `<button class="btn sm" data-pay="${r.doc}">Update payment</button>` : r.petty ? '<a class="btn sm" href="#pettycash">View</a>' : '')
+  const action = r.auto ? (r.intake ? `<button class="btn sm" data-edit="intakes:${r.intake}">Update class</button>` : r.doc ? `<button class="btn sm" data-pay="${r.doc}">Update payment</button>` : r.petty ? '<a class="btn sm" href="#pettycash">View</a>' : r.cp ? `<button class="btn sm" data-cp="${r.cp}">Update</button>` : '')
     : `<button class="btn sm" data-done="${r.id}">Mark done</button>`;
   return `<div class="rem"><div class="when"><b>${fmtShort(r.due)}</b><br>${relDay(r.due)}</div>
     <div class="body"><b>${esc(r.title)}</b><span>${pill(r.type, tone)} ${esc(r.detail || '')}${r.owner ? ' · ' + esc(r.owner) : ''}</span></div>${action}</div>`;
@@ -520,6 +577,48 @@ VIEWS.pettycash = {
     $$('[data-rcv]', v).forEach(b => b.onclick = async () => { const c = Store.get('pettycash', b.dataset.rcv); await Store.save('pettycash', { ...c, receipt: 'Submitted' }).catch(alertErr); toast('Receipt marked as received'); });
     $$('[data-copy]', v).forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Message copied')));
     $('#csvPc').onclick = () => downloadCSV('petty-cash.csv', Store.list('pettycash'), FIELDS.pettycash.map(f => f[0]));
+  },
+};
+
+VIEWS.compliance = {
+  title: 'DOSH & CIDB CCD',
+  actions: `<button class="btn" id="cpRules">Deadline rules</button><button class="btn" id="cpCsv">Export DOSH report (CSV)</button>`,
+  render(v) {
+    const f = state.cpFilter || 'action';
+    const rows = cpIntakes().map(i => ({ i, x: cpInfo(i) })).sort((a, b) => a.i.start.localeCompare(b.i.start));
+    const yr = String(new Date().getFullYear());
+    const shown = rows.filter(({ i, x }) => f === 'all' ? true : f === 'action' ? (x.dosh?.open && daysFrom(x.dosh.due) <= 30) || (x.ccd?.open && daysFrom(x.ccd.due) <= 30) : f === 'upcoming' ? daysFrom(i.start) >= 0 : daysFrom(i.end || i.start) < 0);
+    const doshOver = rows.filter(r => r.x.dosh?.open && daysFrom(r.x.dosh.due) < 0).length;
+    const doshSoon = rows.filter(r => r.x.dosh?.open && daysFrom(r.x.dosh.due) >= 0 && daysFrom(r.x.dosh.due) <= 14).length;
+    const ccdTodo = rows.filter(r => r.x.ccd?.open).length;
+    const ccdOk = rows.filter(r => r.x.rec.ccdStatus === 'Approved' && r.i.start.startsWith(yr));
+    v.innerHTML = `
+      <div class="grid kpis">
+        ${kpi('DOSH overdue', doshOver, 'Notifications or reports past the deadline')}
+        ${kpi('DOSH due in 14 days', doshSoon, `Notify ${cpRule('doshNotifyDays', 14)} days before, report ${cpRule('doshReportDays', 14)} days after`)}
+        ${kpi('CCD not applied yet', ccdTodo, `Apply ${cpRule('ccdApplyDays', 14)} days before class`)}
+        ${kpi(`CCD approved ${yr}`, ccdOk.length, `${sum(ccdOk, r => r.x.rec.ccdPoints)} points in total`)}
+      </div>
+      <div class="card"><header><div><h3>Classes that need DOSH reporting or CIDB CCD points</h3><p>Scaffolding courses are included by default. Change which courses count in Settings › Courses.</p></div>
+        <div class="seg">${[['action', 'Action needed'], ['upcoming', 'Upcoming'], ['past', 'Past'], ['all', 'All']].map(([k, l]) => `<button data-cpf="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div></header>
+        <div class="table-wrap"><table><thead><tr><th>Class date</th><th>Course</th><th>Trainer</th><th class="num">Reg.</th><th class="num">Att.</th><th>DOSH</th><th>DOSH ref.</th><th>CIDB CCD</th><th>CCD ref.</th><th>PIC</th><th></th></tr></thead>
+        <tbody>${shown.map(({ i, x }) => `<tr><td>${fmtDate(i.start)}${i.end && i.end !== i.start ? ' – ' + fmtShort(i.end) : ''}</td><td>${esc(i.course)}${i.client && i.client !== 'Public' ? `<br><span class="small muted">${esc(i.client)}</span>` : ''}</td><td>${esc(i.trainer || '')}</td><td class="num">${num(i.registered)}</td><td class="num">${num(i.attended)}</td>
+          <td>${x.dosh ? pill(x.dosh.label, x.dosh.tone) : '<span class="muted">n/a</span>'}</td><td>${esc(x.rec.doshRef || '')}</td>
+          <td>${x.ccd ? pill(x.ccd.label, x.ccd.tone) : '<span class="muted">n/a</span>'}</td><td>${esc(x.rec.ccdRef || '')}</td><td>${esc(x.rec.pic || i.pic || '')}</td>
+          <td><button class="btn sm" data-cp="${i.id}">Update</button></td></tr>`).join('') || `<tr><td colspan="11" class="empty">${f === 'action' ? 'Nothing due in the next 30 days 🎉' : 'No classes'}</td></tr>`}</tbody></table></div></div>`;
+  },
+  mount(v) {
+    $$('[data-cpf]', v).forEach(b => b.onclick = () => { state.cpFilter = b.dataset.cpf; render(); });
+    $('#cpCsv').onclick = () => downloadCSV('dosh-cidb-report.csv', cpIntakes().map(i => { const c = cpOf(i); return { start: i.start, end: i.end, course: i.course, client: i.client, venue: i.venue, trainer: i.trainer, registered: i.registered, attended: i.attended, doshNotified: c.doshNotified, doshReported: c.doshReported, doshStatus: c.doshStatus, doshRef: c.doshRef, ccdStatus: c.ccdStatus || (ccdApplies(i) ? 'Not applied' : ''), ccdSubmitted: c.ccdSubmitted, ccdApproved: c.ccdApproved, ccdRef: c.ccdRef, ccdPoints: c.ccdPoints, notes: c.notes }; }),
+      ['start', 'end', 'course', 'client', 'venue', 'trainer', 'registered', 'attended', 'doshNotified', 'doshReported', 'doshStatus', 'doshRef', 'ccdStatus', 'ccdSubmitted', 'ccdApproved', 'ccdRef', 'ccdPoints', 'notes']);
+    $('#cpRules').onclick = () => {
+      openModal('Deadline rules', `<form id="ruleForm"><div class="form-grid">
+        <label>DOSH: notify how many days before class<input type="number" name="doshNotifyDays" value="${cpRule('doshNotifyDays', 14)}"></label>
+        <label>DOSH: send report how many days after class<input type="number" name="doshReportDays" value="${cpRule('doshReportDays', 14)}"></label>
+        <label>CIDB: apply CCD points how many days before class<input type="number" name="ccdApplyDays" value="${cpRule('ccdApplyDays', 14)}"></label></div>
+        <div class="form-actions"><div></div><div style="display:flex;gap:8px"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></div></form>`);
+      $('#ruleForm').onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries([...new FormData(e.target)].map(([k, val]) => [k, Number(val) || 0])); await Store.save('settings', { ...(Store.get('settings', 'app') || {}), ...f, id: 'app' }).catch(alertErr); closeModal(); toast('Deadline rules saved'); };
+    };
   },
 };
 
@@ -931,6 +1030,8 @@ function render() {
   const rc = allReminders().filter(r => daysFrom(r.due) <= 0).length;
   $('#remBadge').textContent = rc; $('#remBadge').classList.toggle('hidden', !rc);
   const pc = sum(pendingReceiptsByStaff(), 'count');
+  const cpc = cpReminders().filter(r => daysFrom(r.due) <= 7).length;
+  $('#cpBadge').textContent = cpc; $('#cpBadge').classList.toggle('hidden', !cpc);
   $('#pcBadge').textContent = pc; $('#pcBadge').classList.toggle('hidden', !pc);
 }
 function go() { route = (location.hash || '#overview').slice(1); $('#sidebar').classList.remove('open'); hideTip(); render(); window.scrollTo(0, 0); }
