@@ -1173,13 +1173,18 @@ const LOOKS = {
 };
 const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-function currentLook() { const me = myStaff(); return { accent: me?.accent || lsGet('mti-accent') || 'Navy', mode: me?.mode || lsGet('mti-theme') || 'auto' }; }
+function currentLook() { const me = myStaff(); return { accent: me?.accent || lsGet('mti-accent') || 'Navy', mode: me?.mode || lsGet('mti-theme') || 'auto', tint: (me?.tint ?? lsGet('mti-tint')) !== 'off' }; }
 function applyLook(look = currentLook()) {
   const r = document.documentElement;
   if (look.mode === 'dark' || look.mode === 'light') r.dataset.theme = look.mode; else r.removeAttribute('data-theme');
   const dark = r.dataset.theme === 'dark' || (!r.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
   const c = LOOKS[look.accent] || LOOKS.Navy, o = dark ? 3 : 0;
   r.style.setProperty('--brand', c[o]); r.style.setProperty('--brand-2', c[o + 1]); r.style.setProperty('--accent-soft', c[o + 2]);
+  const mix = (a, b, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.substr(i, 2), 16) * t + parseInt(b.substr(i, 2), 16) * (1 - t)).toString(16).padStart(2, '0')).join('');
+  const tint = c[o + 1], k = look.tint === false ? 0 : 1;
+  const set = dark ? { '--bg': mix(tint, '#111214', .07 * k), '--surface-2': mix(tint, '#202124', .08 * k), '--border': mix(tint, '#2c2f34', .15 * k), '--sidebar-bg': mix(tint, '#191919', .08 * k) }
+    : { '--bg': mix(tint, '#f7f8fb', .14 * k), '--surface-2': mix(tint, '#f8f9fc', .07 * k), '--border': mix(tint, '#e3e7ef', .14 * k), '--sidebar-bg': mix(tint, '#ffffff', .09 * k) };
+  for (const [key, val] of Object.entries(set)) r.style.setProperty(key, val);
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyLook());
 function openLook() {
@@ -1189,13 +1194,15 @@ function openLook() {
     $('#modalBody').innerHTML = `<p class="small muted" style="margin-top:0">Only changes how the dashboard looks for you${myStaff() ? ` (${esc(myStaff().name)}), on every device you sign in on` : ' on this device'}.</p>
       <p><b>Colour</b></p><div class="swatches">${Object.entries(LOOKS).map(([n, c]) => `<button type="button" data-look="${n}" class="${look.accent === n ? 'on' : ''}"><i style="background:${c[1]}"></i>${n}</button>`).join('')}</div>
       <p><b>Light or dark</b></p><div class="seg">${[['auto', 'Follow device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button type="button" data-mode="${k}" class="${look.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <p><b>Background</b></p><div class="seg">${[[true, 'Tinted with my colour'], [false, 'Plain grey']].map(([k, l]) => `<button type="button" data-tint="${k}" class="${look.tint === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <div class="form-actions"><div></div><div style="display:flex;gap:8px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lookSave">Save</button></div></div>`;
     $$('[data-look]').forEach(b => b.onclick = () => { look.accent = b.dataset.look; applyLook(look); draw(); });
     $$('[data-mode]').forEach(b => b.onclick = () => { look.mode = b.dataset.mode; applyLook(look); draw(); });
+    $$('[data-tint]').forEach(b => b.onclick = () => { look.tint = b.dataset.tint === 'true'; applyLook(look); draw(); });
     $('#lookSave').onclick = async () => {
       saved = true;
-      lsSet('mti-accent', look.accent); lsSet('mti-theme', look.mode);
-      const me = myStaff(); if (me) await Store.save('staff', { ...me, accent: look.accent, mode: look.mode }).catch(alertErr);
+      lsSet('mti-accent', look.accent); lsSet('mti-theme', look.mode); lsSet('mti-tint', look.tint ? 'on' : 'off');
+      const me = myStaff(); if (me) await Store.save('staff', { ...me, accent: look.accent, mode: look.mode, tint: look.tint ? 'on' : 'off' }).catch(alertErr);
       closeModal(); toast('Your colours are saved'); render();
     };
   };
@@ -1231,7 +1238,7 @@ $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => !editing && render(), 200); });
 
 async function start() {
-  applyLook({ accent: lsGet('mti-accent') || 'Navy', mode: lsGet('mti-theme') || 'auto' });
+  applyLook({ accent: lsGet('mti-accent') || 'Navy', mode: lsGet('mti-theme') || 'auto', tint: lsGet('mti-tint') !== 'off' });
   const { needsLogin } = await Store.init();
   if (needsLogin) {
     $('#login').classList.remove('hidden');
