@@ -711,7 +711,7 @@ function homeItems(me) {
 }
 VIEWS.home = {
   title: 'Home',
-  actions: `<button class="btn" data-add="reminders" data-def='{"type":"Meeting"}'>+ Reminder</button><button class="btn primary" id="addTask">+ Task</button>`,
+  actions: `<button class="btn" data-openlook title="Choose your colours">🎨 My colours</button><button class="btn" data-add="reminders" data-def='{"type":"Meeting"}'>+ Reminder</button><button class="btn primary" id="addTask">+ Task</button>`,
   render(v) {
     const meRec = myStaff();
     if (state.homeWho === undefined) state.homeWho = meRec?.name || '';
@@ -1010,7 +1010,7 @@ VIEWS.settings = {
       <div class="card"><header><h3>Backup &amp; app</h3></header>
         <p class="small muted">Data is stored ${Store.backend === 'supabase' ? 'in your shared cloud database (Supabase). Everyone signed in sees the same data live.' : '<b>only in this browser</b>. Connect the shared database (see the setup guide) so all staff see the same data.'}</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="expAll">Download full backup</button><label class="btn" style="flex-direction:row">Restore backup<input type="file" id="impAll" accept=".json" hidden></label>
-        <button class="btn" id="theme">Toggle dark mode</button>${Store.backend === 'local' ? '<button class="btn danger" id="resetDemo">Reset sample data</button>' : '<button class="btn" id="logout">Sign out</button>'}</div></div>`;
+        <button class="btn" data-openlook>🎨 My colours / dark mode</button>${Store.backend === 'local' ? '<button class="btn danger" id="resetDemo">Reset sample data</button>' : '<button class="btn" id="logout">Sign out</button>'}</div></div>`;
   },
   mount(v) {
     $('#coForm').onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); f.sstRate = Number(f.sstRate) || 0; f.lastRefNo = Number(f.lastRefNo) || 0; await Store.save('settings', { ...(Store.get('settings', 'app') || {}), ...f, id: 'app' }).catch(alertErr); toast('Company details saved'); };
@@ -1055,7 +1055,6 @@ VIEWS.settings = {
     };
     $('#expAll').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(Store.exportAll(), null, 1)], { type: 'application/json' })); a.download = `mti-dashboard-backup-${todayISO()}.json`; a.click(); };
     $('#impAll').onchange = async (e) => { const f = e.target.files[0]; if (!f || !await ask('Replace ALL data with this backup?')) return; try { await Store.importAll(JSON.parse(await f.text())); toast('Backup restored'); } catch (err) { alertErr(err); } };
-    $('#theme').onclick = () => { const r = document.documentElement; const dark = r.dataset.theme === 'dark' || (!r.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches); r.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('mti-theme', r.dataset.theme); } catch {} render(); };
     $('#resetDemo')?.addEventListener('click', () => ask('Reset this browser back to the sample data?').then(ok => ok && Store.resetDemo()));
     $('#logout')?.addEventListener('click', () => Store.logout());
   },
@@ -1161,6 +1160,51 @@ function downloadCSV(name, rows, cols) {
 }
 
 // ---------- router ----------
+// ---------- personal look (colour theme per staff) ----------
+const LOOKS = {
+  Navy: ['#0e3d7e', '#1b64be', '#e8f1fd', '#84b9f3', '#519ced', '#1d2a3d'],
+  Teal: ['#0b5c57', '#0f7f76', '#e3f5f3', '#7fd6cc', '#2fb3a6', '#16302d'],
+  Green: ['#1d5e2a', '#2b7d3c', '#e8f5ea', '#8fd49b', '#4cb860', '#1a2e1d'],
+  Purple: ['#4b2a8a', '#6040c8', '#efeafd', '#b9a6f5', '#8c74ec', '#2a2240'],
+  Pink: ['#8a1f57', '#b8327a', '#fcebf4', '#f3a6cd', '#e06aa5', '#3a1f2e'],
+  Maroon: ['#7d1d1d', '#a82e2e', '#fbeaea', '#f0a3a3', '#e06464', '#3a1f1f'],
+  Orange: ['#8a3c0b', '#b5520e', '#fdf0e6', '#f5b98c', '#e8863f', '#3a2a1d'],
+  Charcoal: ['#1f2937', '#374151', '#eef0f3', '#d1d5db', '#9ca3af', '#2a2d33'],
+};
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+function currentLook() { const me = myStaff(); return { accent: me?.accent || lsGet('mti-accent') || 'Navy', mode: me?.mode || lsGet('mti-theme') || 'auto' }; }
+function applyLook(look = currentLook()) {
+  const r = document.documentElement;
+  if (look.mode === 'dark' || look.mode === 'light') r.dataset.theme = look.mode; else r.removeAttribute('data-theme');
+  const dark = r.dataset.theme === 'dark' || (!r.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+  const c = LOOKS[look.accent] || LOOKS.Navy, o = dark ? 3 : 0;
+  r.style.setProperty('--brand', c[o]); r.style.setProperty('--brand-2', c[o + 1]); r.style.setProperty('--accent-soft', c[o + 2]);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyLook());
+function openLook() {
+  const look = currentLook();
+  let saved = false;
+  const draw = () => {
+    $('#modalBody').innerHTML = `<p class="small muted" style="margin-top:0">Only changes how the dashboard looks for you${myStaff() ? ` (${esc(myStaff().name)}), on every device you sign in on` : ' on this device'}.</p>
+      <p><b>Colour</b></p><div class="swatches">${Object.entries(LOOKS).map(([n, c]) => `<button type="button" data-look="${n}" class="${look.accent === n ? 'on' : ''}"><i style="background:${c[1]}"></i>${n}</button>`).join('')}</div>
+      <p><b>Light or dark</b></p><div class="seg">${[['auto', 'Follow device'], ['light', 'Light'], ['dark', 'Dark']].map(([k, l]) => `<button type="button" data-mode="${k}" class="${look.mode === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <div class="form-actions"><div></div><div style="display:flex;gap:8px"><button class="btn" data-close>Cancel</button><button class="btn primary" id="lookSave">Save</button></div></div>`;
+    $$('[data-look]').forEach(b => b.onclick = () => { look.accent = b.dataset.look; applyLook(look); draw(); });
+    $$('[data-mode]').forEach(b => b.onclick = () => { look.mode = b.dataset.mode; applyLook(look); draw(); });
+    $('#lookSave').onclick = async () => {
+      saved = true;
+      lsSet('mti-accent', look.accent); lsSet('mti-theme', look.mode);
+      const me = myStaff(); if (me) await Store.save('staff', { ...me, accent: look.accent, mode: look.mode }).catch(alertErr);
+      closeModal(); toast('Your colours are saved'); render();
+    };
+  };
+  openModal('My colours', ''); draw();
+  const obs = new MutationObserver(() => { if ($('#modal').classList.contains('hidden')) { obs.disconnect(); if (!saved) applyLook(); } });
+  obs.observe($('#modal'), { attributes: true, attributeFilter: ['class'] });
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-openlook]')) openLook(); });
+
 let route = 'home';
 function render() {
   editing = false;
@@ -1187,7 +1231,7 @@ $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => !editing && render(), 200); });
 
 async function start() {
-  let th = null; try { th = localStorage.getItem('mti-theme'); } catch {} if (th) document.documentElement.dataset.theme = th;
+  applyLook({ accent: lsGet('mti-accent') || 'Navy', mode: lsGet('mti-theme') || 'auto' });
   const { needsLogin } = await Store.init();
   if (needsLogin) {
     $('#login').classList.remove('hidden');
@@ -1202,6 +1246,7 @@ async function start() {
 }
 async function boot() {
   await Store.load();
+  applyLook();
   $('#app').classList.remove('hidden');
   $('#syncState').textContent = Store.backend === 'supabase' ? 'Live · shared database' : 'This device only';
   $('#syncState').classList.toggle('local', Store.backend !== 'supabase');

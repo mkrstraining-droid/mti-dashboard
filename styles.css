@@ -254,3 +254,7 @@ tr:hover td { background: var(--surface-2); }
   .doc { box-shadow: none; padding: 0; max-width: none; }
   .doc th, .doc-totals .grand td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.swatches button { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-1); color: var(--text-primary); cursor: pointer; font: inherit; }
+.swatches button i { width: 18px; height: 18px; border-radius: 50%; display: inline-block; }
+.swatches button.on { outline: 2px solid var(--brand-2); outline-offset: 1px; font-weight: 600; }
