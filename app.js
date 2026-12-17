@@ -61,16 +61,28 @@ const FIELDS = {
   trainers: [['name', 'Name'], ['phone', 'Phone'], ['expertise', 'Expertise']],
   courses: [['code', 'Course code (used in ref. no.)'], ['name', 'Course name'], ['days', 'Duration (days)', 'number'], ['category', 'Category', 'select', () => ['Scaffolding', 'Safety & Health', 'Others']],
     ['fee', 'Fee / pax, non-HRDC (RM, excl. SST)', 'number'], ['feeHRDC', 'Fee / pax, HRDC (RM, excl. SST)', 'number'], ['hrdf', 'HRDF programme no.'],
-    ['dosh', 'DOSH reporting needed? (blank = yes for Scaffolding)', 'select', () => ['Yes', 'No']], ['ccd', 'CIDB CCD points? (blank = yes for Scaffolding)', 'select', () => ['Yes', 'No']]],
+    ['dosh', 'DOSH notification needed? (blank = yes for Scaffolding)', 'select', () => ['Yes', 'No']], ['ccd', 'CIDB CCD points? (blank = yes)', 'select', () => ['Yes', 'No']]],
   compliance: [
-    ['doshNotified', 'DOSH: pre-course notification sent on', 'date'], ['doshReported', 'DOSH: post-course report sent on', 'date'],
-    ['doshStatus', 'DOSH outcome', 'select', () => ['Acknowledged', 'Query / issue', 'Not needed']], ['doshRef', 'DOSH ref. / portal no.'],
-    ['ccdStatus', 'CIDB CCD application', 'select', () => ['Not applied', 'Submitted', 'Approved', 'Rejected', 'Not needed']], ['ccdSubmitted', 'CCD submitted on', 'date'],
+    ['doshNotified', 'DOSH notified on (date)', 'date'], ['doshStatus', 'DOSH', 'select', () => ['Not needed']], ['doshRef', 'DOSH ref. no.'],
+    ['ccdStatus', 'CIDB CCD application', 'select', () => ['Not applied', 'Submitted', 'Approved', 'Rejected', 'Not needed']], ['ccdSubmitted', 'CCD applied on', 'date'],
     ['ccdApproved', 'CCD approved on', 'date'], ['ccdPoints', 'CCD points', 'number'], ['ccdRef', 'CCD ref. / programme no.'], ['pic', 'PIC', 'select', opts('staff')],
     ['notes', 'Notes', 'textarea'],
   ],
+  subscriptions: [
+    ['name', 'Service (e.g. Claude, ChatGPT, Brevo)'], ['plan', 'Plan'], ['amount', 'Amount per bill', 'number'], ['currency', 'Currency', 'select', () => ['RM', 'USD']],
+    ['cycle', 'Billing cycle', 'select', () => ['Monthly', 'Quarterly', 'Yearly']], ['nextDue', 'Next payment date', 'date'], ['paidBy', 'Paid by (PIC)', 'select', opts('staff')],
+    ['method', 'Paid with (e.g. company card)'], ['status', 'Status', 'select', () => ['Active', 'Cancelled']], ['notes', 'Notes', 'textarea'],
+  ],
+  subpayments: [
+    ['name', 'Service', 'select', () => Store.list('subscriptions').map(s => s.name)], ['period', 'Bill date', 'date'], ['amount', 'Amount', 'number'], ['currency', 'Currency', 'select', () => ['RM', 'USD']],
+    ['paidOn', 'Paid on', 'date'], ['paidBy', 'Paid by', 'select', opts('staff')], ['receipt', 'Receipt', 'select', () => ['Pending', 'Shared']], ['notes', 'Notes', 'textarea'],
+  ],
+  tasks: [
+    ['title', 'Task'], ['assignee', 'Assigned to', 'select', opts('staff')], ['due', 'Due date', 'date'], ['priority', 'Priority', 'select', () => ['High', 'Normal', 'Low']],
+    ['status', 'Status', 'select', () => TASK_STATUS], ['assignedBy', 'Assigned by', 'select', opts('staff')], ['notes', 'Notes', 'textarea'],
+  ],
 };
-const TITLES = { intakes: 'class intake', salesLines: 'monthly sales line', targets: 'target', leads: 'lead', reminders: 'reminder / diary entry', pettycash: 'petty cash claim', staff: 'staff', trainers: 'trainer', courses: 'course', compliance: 'DOSH & CIDB record' };
+const TITLES = { intakes: 'class intake', salesLines: 'monthly sales line', targets: 'target', leads: 'lead', reminders: 'reminder / diary entry', pettycash: 'petty cash claim', staff: 'staff', trainers: 'trainer', courses: 'course', compliance: 'DOSH & CIDB record', subscriptions: 'subscription', subpayments: 'subscription payment', tasks: 'task' };
 function openModal(title, html) { $('#modalTitle').textContent = title; $('#modalBody').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal() { $('#modal').classList.add('hidden'); }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
@@ -162,31 +174,27 @@ function autoReminders() {
 }
 // ---------- DOSH & CIDB CCD compliance ----------
 const cpCourse = (name) => Store.list('courses').find(c => c.name === name) || COURSES.find(c => c.name === name) || {};
-const isScaffold = (c) => c.category === 'Scaffolding';
-const doshApplies = (i) => { const c = cpCourse(i.course); return c.dosh ? c.dosh === 'Yes' : isScaffold(c); };
-const ccdApplies = (i) => { const c = cpCourse(i.course); return c.ccd ? c.ccd === 'Yes' : isScaffold(c); };
+const doshApplies = (i) => { const c = cpCourse(i.course); return c.dosh ? c.dosh === 'Yes' : c.category === 'Scaffolding'; };
+const ccdApplies = (i) => cpCourse(i.course).ccd !== 'No';
 const cpRule = (k, def) => num(Store.setting(k, def)) || def;
 const cpOf = (i) => Store.get('compliance', 'cp-' + i.id) || { id: 'cp-' + i.id, intake: i.id };
 function cpInfo(i) {
-  const c = cpOf(i), end = i.end || i.start;
+  const c = cpOf(i);
   const out = { rec: c, dosh: null, ccd: null };
   if (doshApplies(i) && c.doshStatus !== 'Not needed') {
-    const notifyDue = addDays(i.start, -cpRule('doshNotifyDays', 14)), reportDue = addDays(end, cpRule('doshReportDays', 14));
-    const ended = daysFrom(end) < 0;
-    let label, tone, due = null, open = false;
-    if (c.doshReported) { label = c.doshStatus === 'Acknowledged' ? 'Acknowledged' : c.doshStatus === 'Query / issue' ? 'Query / issue' : 'Report sent'; tone = c.doshStatus === 'Query / issue' ? 'serious' : 'good'; }
-    else if (ended || c.doshNotified) {
-      if (ended) { due = reportDue; open = true; label = daysFrom(reportDue) < 0 ? 'Report overdue' : 'Report due ' + fmtShort(reportDue); tone = daysFrom(reportDue) < 0 ? 'critical' : 'warning'; }
-      else { label = 'Notified'; tone = 'info'; }
-    } else { due = notifyDue; open = true; label = daysFrom(notifyDue) < 0 ? 'Notification overdue' : 'Notify by ' + fmtShort(notifyDue); tone = daysFrom(notifyDue) < 0 ? 'critical' : daysFrom(notifyDue) <= 7 ? 'serious' : 'warning'; }
-    out.dosh = { label, tone, due, open, step: c.doshNotified || ended ? 'report' : 'notify' };
+    const due = addDays(i.start, -cpRule('doshNotifyDays', 14));
+    if (c.doshNotified) out.dosh = { label: 'Notified ' + fmtShort(c.doshNotified), tone: 'good', open: false };
+    else {
+      const left = daysFrom(due), past = daysFrom(i.start) < 0;
+      out.dosh = { due, open: !past, label: past ? 'Not notified' : left < 0 ? 'Notify overdue' : 'Notify by ' + fmtShort(due), tone: left < 0 ? 'critical' : left <= 7 ? 'serious' : 'warning' };
+    }
   }
   if (ccdApplies(i) && c.ccdStatus !== 'Not needed') {
     const st = c.ccdStatus || 'Not applied';
-    const due = addDays(i.start, -cpRule('ccdApplyDays', 14));
+    const due = addDays(i.start, -cpRule('ccdApplyDays', 21));
     if (st === 'Not applied') {
-      const late = daysFrom(due) < 0;
-      out.ccd = { label: daysFrom(i.start) < 0 ? 'Not applied' : late ? 'Apply overdue' : 'Apply by ' + fmtShort(due), tone: late ? 'critical' : daysFrom(due) <= 7 ? 'serious' : 'warning', due, open: daysFrom(i.start) >= -30 };
+      const left = daysFrom(due), past = daysFrom(i.start) < 0;
+      out.ccd = { due, open: !past, label: past ? 'Not applied' : left < 0 ? 'Apply overdue' : 'Apply by ' + fmtShort(due), tone: left < 0 ? 'critical' : left <= 7 ? 'serious' : 'warning' };
     } else out.ccd = { label: st + (st === 'Approved' && c.ccdPoints ? ` · ${c.ccdPoints} pts` : ''), tone: { Submitted: 'info', Approved: 'good', Rejected: 'critical' }[st], open: false };
   }
   return out;
@@ -195,11 +203,9 @@ const cpIntakes = () => Store.list('intakes').filter(i => !['Cancelled', 'Postpo
 function cpReminders() {
   const out = [];
   for (const i of cpIntakes()) {
-    const x = cpInfo(i), where = `${fmtShort(i.start)} · ${i.registered || 0} pax`;
-    if (x.dosh?.open && daysFrom(x.dosh.due) <= 14 && daysFrom(x.dosh.due) >= -60)
-      out.push({ auto: true, type: 'DOSH', due: x.dosh.due, title: `DOSH ${x.dosh.step === 'notify' ? 'notification' : 'post-course report'}: ${i.course}`, detail: where, cp: i.id, owner: x.rec.pic || i.pic });
-    if (x.ccd?.open && daysFrom(x.ccd.due) <= 14 && daysFrom(i.start) >= 0)
-      out.push({ auto: true, type: 'CIDB CCD', due: x.ccd.due, title: `Apply CIDB CCD points: ${i.course}`, detail: where, cp: i.id, owner: x.rec.pic || i.pic });
+    const x = cpInfo(i), where = `Class ${fmtShort(i.start)} · ${i.registered || 0} pax`;
+    if (x.dosh?.open && daysFrom(x.dosh.due) <= 14) out.push({ auto: true, type: 'DOSH', due: x.dosh.due, title: `Notify DOSH: ${i.course}`, detail: where, cp: i.id, owner: x.rec.pic || i.pic });
+    if (x.ccd?.open && daysFrom(x.ccd.due) <= 14) out.push({ auto: true, type: 'CIDB CCD', due: x.ccd.due, title: `Apply CIDB CCD points: ${i.course}`, detail: where, cp: i.id, owner: x.rec.pic || i.pic });
   }
   return out;
 }
@@ -209,9 +215,42 @@ function openCompliance(intakeId) {
   $('#modalTitle').textContent = `DOSH & CIDB: ${i.course} (${fmtShort(i.start)})`;
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-cp]'); if (b) openCompliance(b.dataset.cp); });
+
+// ---------- subscriptions ----------
+const addCycle = (s, cycle) => { const d = parseD(s); if (cycle === 'Yearly') d.setFullYear(d.getFullYear() + 1); else if (cycle === 'Quarterly') d.setMonth(d.getMonth() + 3); else d.setMonth(d.getMonth() + 1); return isoD(d); };
+const money = (amt, cur) => `${cur || 'RM'} ${num(amt).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const activeSubs = () => Store.list('subscriptions').filter(s => s.status !== 'Cancelled');
+const subReceiptsPending = () => Store.list('subpayments').filter(p => p.receipt !== 'Shared');
+function subReminders() {
+  const out = [], tdy = todayISO();
+  for (const s of activeSubs()) if (s.nextDue && daysFrom(s.nextDue) <= 7)
+    out.push({ auto: true, type: 'Subscription', due: s.nextDue, title: `Pay ${s.name}${s.plan ? ' (' + s.plan + ')' : ''}`, detail: `${money(s.amount, s.currency)} · ${s.cycle || 'Monthly'}`, sub: s.id, owner: s.paidBy });
+  for (const p of subReceiptsPending()) if (-daysFrom(p.paidOn) >= 2)
+    out.push({ auto: true, type: 'Receipt', due: tdy, title: `Share receipt: ${p.name}`, detail: `Paid ${fmtShort(p.paidOn)} · ${money(p.amount, p.currency)}`, subpay: p.id, owner: p.paidBy });
+  return out;
+}
+async function markSubPaid(id) {
+  const s = Store.get('subscriptions', id); if (!s) return;
+  const due = s.nextDue || todayISO();
+  await Store.save('subpayments', { sub: s.id, name: s.name, period: due, amount: s.amount, currency: s.currency, paidOn: todayISO(), paidBy: s.paidBy || myStaff()?.name || '', receipt: 'Pending' });
+  await Store.save('subscriptions', { ...s, nextDue: addCycle(due, s.cycle) });
+  toast(`${s.name} marked paid. Next due ${fmtDate(addCycle(due, s.cycle))}`);
+}
+document.addEventListener('click', async (e) => {
+  const p = e.target.closest('[data-subpaid]'); if (p) { markSubPaid(p.dataset.subpaid).catch(alertErr); return; }
+  const r = e.target.closest('[data-subrcpt]'); if (r) { const x = Store.get('subpayments', r.dataset.subrcpt); if (x) { await Store.save('subpayments', { ...x, receipt: 'Shared', sharedOn: todayISO() }).catch(alertErr); toast('Receipt marked as shared'); } }
+});
+
+// ---------- tasks ----------
+const TASK_STATUS = ['To do', 'In progress', 'Done'];
+const openTasks = () => Store.list('tasks').filter(t => t.status !== 'Done');
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-tdone]'); if (!b) return;
+  const t = Store.get('tasks', b.dataset.tdone); if (t) { await Store.save('tasks', { ...t, status: 'Done', doneOn: todayISO() }).catch(alertErr); toast('Task done 👍'); }
+});
 function allReminders() {
   const manual = Store.list('reminders').filter(r => !r.done).map(r => ({ ...r, detail: [r.time, r.venue, r.notes].filter(Boolean).join(' · ') }));
-  return [...manual, ...autoReminders(), ...cpReminders()].sort((a, b) => String(a.due).localeCompare(String(b.due)));
+  return [...manual, ...autoReminders(), ...cpReminders(), ...subReminders()].sort((a, b) => String(a.due).localeCompare(String(b.due)));
 }
 function pendingReceiptsByStaff() {
   const m = {};
@@ -301,7 +340,7 @@ VIEWS.overview = {
 function remRow(r) {
   const d = daysFrom(r.due);
   const tone = r.level === 'urgent' || d < 0 ? 'critical' : d <= 2 ? 'serious' : d <= 7 ? 'warning' : 'info';
-  const action = r.auto ? (r.intake ? `<button class="btn sm" data-edit="intakes:${r.intake}">Update class</button>` : r.doc ? `<button class="btn sm" data-pay="${r.doc}">Update payment</button>` : r.petty ? '<a class="btn sm" href="#pettycash">View</a>' : r.cp ? `<button class="btn sm" data-cp="${r.cp}">Update</button>` : '')
+  const action = r.auto ? (r.intake ? `<button class="btn sm" data-edit="intakes:${r.intake}">Update class</button>` : r.doc ? `<button class="btn sm" data-pay="${r.doc}">Update payment</button>` : r.petty ? '<a class="btn sm" href="#pettycash">View</a>' : r.cp ? `<button class="btn sm" data-cp="${r.cp}">Update</button>` : r.sub ? `<button class="btn sm" data-subpaid="${r.sub}">Mark paid</button>` : r.subpay ? `<button class="btn sm" data-subrcpt="${r.subpay}">Receipt shared</button>` : '')
     : `<button class="btn sm" data-done="${r.id}">Mark done</button>`;
   return `<div class="rem"><div class="when"><b>${fmtShort(r.due)}</b><br>${relDay(r.due)}</div>
     <div class="body"><b>${esc(r.title)}</b><span>${pill(r.type, tone)} ${esc(r.detail || '')}${r.owner ? ' · ' + esc(r.owner) : ''}</span></div>${action}</div>`;
@@ -582,43 +621,149 @@ VIEWS.pettycash = {
 
 VIEWS.compliance = {
   title: 'DOSH & CIDB CCD',
-  actions: `<button class="btn" id="cpRules">Deadline rules</button><button class="btn" id="cpCsv">Export DOSH report (CSV)</button>`,
+  actions: `<button class="btn" id="cpRules">Deadline rules</button><button class="btn" id="cpCsv">Export (CSV)</button>`,
   render(v) {
     const f = state.cpFilter || 'action';
     const rows = cpIntakes().map(i => ({ i, x: cpInfo(i) })).sort((a, b) => a.i.start.localeCompare(b.i.start));
     const yr = String(new Date().getFullYear());
-    const shown = rows.filter(({ i, x }) => f === 'all' ? true : f === 'action' ? (x.dosh?.open && daysFrom(x.dosh.due) <= 30) || (x.ccd?.open && daysFrom(x.ccd.due) <= 30) : f === 'upcoming' ? daysFrom(i.start) >= 0 : daysFrom(i.end || i.start) < 0);
-    const doshOver = rows.filter(r => r.x.dosh?.open && daysFrom(r.x.dosh.due) < 0).length;
-    const doshSoon = rows.filter(r => r.x.dosh?.open && daysFrom(r.x.dosh.due) >= 0 && daysFrom(r.x.dosh.due) <= 14).length;
-    const ccdTodo = rows.filter(r => r.x.ccd?.open).length;
+    const due30 = (o) => o?.open && daysFrom(o.due) <= 30;
+    const shown = rows.filter(({ i, x }) => f === 'all' ? true : f === 'action' ? due30(x.dosh) || due30(x.ccd) : f === 'upcoming' ? daysFrom(i.start) >= 0 : daysFrom(i.end || i.start) < 0);
+    const late = (k) => rows.filter(r => r.x[k]?.open && daysFrom(r.x[k].due) < 0).length;
+    const soon = (k) => rows.filter(r => r.x[k]?.open && daysFrom(r.x[k].due) >= 0 && daysFrom(r.x[k].due) <= 14).length;
     const ccdOk = rows.filter(r => r.x.rec.ccdStatus === 'Approved' && r.i.start.startsWith(yr));
     v.innerHTML = `
       <div class="grid kpis">
-        ${kpi('DOSH overdue', doshOver, 'Notifications or reports past the deadline')}
-        ${kpi('DOSH due in 14 days', doshSoon, `Notify ${cpRule('doshNotifyDays', 14)} days before, report ${cpRule('doshReportDays', 14)} days after`)}
-        ${kpi('CCD not applied yet', ccdTodo, `Apply ${cpRule('ccdApplyDays', 14)} days before class`)}
+        ${kpi('DOSH: notify overdue', late('dosh'), `Scaffold classes, notify ${cpRule('doshNotifyDays', 14)} days before`)}
+        ${kpi('DOSH: notify in 14 days', soon('dosh'))}
+        ${kpi('CCD: apply overdue', late('ccd'), `All courses, apply ${cpRule('ccdApplyDays', 21)} days before`)}
+        ${kpi('CCD: apply in 14 days', soon('ccd'))}
         ${kpi(`CCD approved ${yr}`, ccdOk.length, `${sum(ccdOk, r => r.x.rec.ccdPoints)} points in total`)}
       </div>
-      <div class="card"><header><div><h3>Classes that need DOSH reporting or CIDB CCD points</h3><p>Scaffolding courses are included by default. Change which courses count in Settings › Courses.</p></div>
+      <div class="card"><header><div><h3>Classes from the schedule</h3><p>DOSH covers Scaffolding courses. CIDB CCD covers every course (set a course to "No" in Settings › Courses to skip it).</p></div>
         <div class="seg">${[['action', 'Action needed'], ['upcoming', 'Upcoming'], ['past', 'Past'], ['all', 'All']].map(([k, l]) => `<button data-cpf="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div></header>
-        <div class="table-wrap"><table><thead><tr><th>Class date</th><th>Course</th><th>Trainer</th><th class="num">Reg.</th><th class="num">Att.</th><th>DOSH</th><th>DOSH ref.</th><th>CIDB CCD</th><th>CCD ref.</th><th>PIC</th><th></th></tr></thead>
-        <tbody>${shown.map(({ i, x }) => `<tr><td>${fmtDate(i.start)}${i.end && i.end !== i.start ? ' – ' + fmtShort(i.end) : ''}</td><td>${esc(i.course)}${i.client && i.client !== 'Public' ? `<br><span class="small muted">${esc(i.client)}</span>` : ''}</td><td>${esc(i.trainer || '')}</td><td class="num">${num(i.registered)}</td><td class="num">${num(i.attended)}</td>
+        <div class="table-wrap"><table><thead><tr><th>Class date</th><th>Course</th><th>Trainer</th><th class="num">Pax</th><th>DOSH</th><th>DOSH ref.</th><th>CIDB CCD</th><th>CCD ref.</th><th>PIC</th><th></th></tr></thead>
+        <tbody>${shown.map(({ i, x }) => `<tr><td>${fmtDate(i.start)}${i.end && i.end !== i.start ? ' – ' + fmtShort(i.end) : ''}</td><td>${esc(i.course)}${i.client && i.client !== 'Public' ? `<br><span class="small muted">${esc(i.client)}</span>` : ''}</td><td>${esc(i.trainer || '')}</td><td class="num">${num(i.registered)}</td>
           <td>${x.dosh ? pill(x.dosh.label, x.dosh.tone) : '<span class="muted">n/a</span>'}</td><td>${esc(x.rec.doshRef || '')}</td>
           <td>${x.ccd ? pill(x.ccd.label, x.ccd.tone) : '<span class="muted">n/a</span>'}</td><td>${esc(x.rec.ccdRef || '')}</td><td>${esc(x.rec.pic || i.pic || '')}</td>
-          <td><button class="btn sm" data-cp="${i.id}">Update</button></td></tr>`).join('') || `<tr><td colspan="11" class="empty">${f === 'action' ? 'Nothing due in the next 30 days 🎉' : 'No classes'}</td></tr>`}</tbody></table></div></div>`;
+          <td><button class="btn sm" data-cp="${i.id}">Update</button></td></tr>`).join('') || `<tr><td colspan="10" class="empty">${f === 'action' ? 'Nothing due in the next 30 days 🎉' : 'No classes'}</td></tr>`}</tbody></table></div></div>`;
   },
   mount(v) {
     $$('[data-cpf]', v).forEach(b => b.onclick = () => { state.cpFilter = b.dataset.cpf; render(); });
-    $('#cpCsv').onclick = () => downloadCSV('dosh-cidb-report.csv', cpIntakes().map(i => { const c = cpOf(i); return { start: i.start, end: i.end, course: i.course, client: i.client, venue: i.venue, trainer: i.trainer, registered: i.registered, attended: i.attended, doshNotified: c.doshNotified, doshReported: c.doshReported, doshStatus: c.doshStatus, doshRef: c.doshRef, ccdStatus: c.ccdStatus || (ccdApplies(i) ? 'Not applied' : ''), ccdSubmitted: c.ccdSubmitted, ccdApproved: c.ccdApproved, ccdRef: c.ccdRef, ccdPoints: c.ccdPoints, notes: c.notes }; }),
-      ['start', 'end', 'course', 'client', 'venue', 'trainer', 'registered', 'attended', 'doshNotified', 'doshReported', 'doshStatus', 'doshRef', 'ccdStatus', 'ccdSubmitted', 'ccdApproved', 'ccdRef', 'ccdPoints', 'notes']);
+    const cols = ['start', 'end', 'course', 'client', 'venue', 'trainer', 'registered', 'doshNotified', 'doshRef', 'ccdStatus', 'ccdSubmitted', 'ccdApproved', 'ccdRef', 'ccdPoints', 'pic', 'notes'];
+    $('#cpCsv').onclick = () => downloadCSV('dosh-cidb.csv', cpIntakes().map(i => { const c = cpOf(i); return { ...i, ...c, id: undefined, ccdStatus: c.ccdStatus || (ccdApplies(i) ? 'Not applied' : ''), pic: c.pic || i.pic }; }), cols);
     $('#cpRules').onclick = () => {
       openModal('Deadline rules', `<form id="ruleForm"><div class="form-grid">
         <label>DOSH: notify how many days before class<input type="number" name="doshNotifyDays" value="${cpRule('doshNotifyDays', 14)}"></label>
-        <label>DOSH: send report how many days after class<input type="number" name="doshReportDays" value="${cpRule('doshReportDays', 14)}"></label>
-        <label>CIDB: apply CCD points how many days before class<input type="number" name="ccdApplyDays" value="${cpRule('ccdApplyDays', 14)}"></label></div>
+        <label>CIDB: apply CCD points how many days before class<input type="number" name="ccdApplyDays" value="${cpRule('ccdApplyDays', 21)}"></label></div>
         <div class="form-actions"><div></div><div style="display:flex;gap:8px"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></div></div></form>`);
       $('#ruleForm').onsubmit = async (e) => { e.preventDefault(); const f = Object.fromEntries([...new FormData(e.target)].map(([k, val]) => [k, Number(val) || 0])); await Store.save('settings', { ...(Store.get('settings', 'app') || {}), ...f, id: 'app' }).catch(alertErr); closeModal(); toast('Deadline rules saved'); };
     };
+  },
+};
+
+VIEWS.subscriptions = {
+  title: 'Subscriptions',
+  actions: `<button class="btn" data-add="subpayments" data-def='{"receipt":"Pending","currency":"USD"}'>+ Past payment</button><button class="btn primary" data-add="subscriptions" data-def='{"cycle":"Monthly","currency":"USD","status":"Active"}'>+ Subscription</button>`,
+  render(v) {
+    const subs = activeSubs().slice().sort((a, b) => String(a.nextDue || '9').localeCompare(String(b.nextDue || '9')));
+    const pend = subReceiptsPending().sort((a, b) => String(a.paidOn).localeCompare(String(b.paidOn)));
+    const pays = Store.list('subpayments').slice().sort((a, b) => String(b.paidOn).localeCompare(String(a.paidOn)));
+    const monthly = (cur) => sum(subs.filter(s => (s.currency || 'RM') === cur), s => num(s.amount) / (s.cycle === 'Yearly' ? 12 : s.cycle === 'Quarterly' ? 3 : 1));
+    const dueTone = (s) => { const d = daysFrom(s.nextDue); return d < 0 ? ['Overdue ' + -d + ' days', 'critical'] : d <= 3 ? [relDay(s.nextDue), 'serious'] : d <= 7 ? [relDay(s.nextDue), 'warning'] : [relDay(s.nextDue), 'info']; };
+    const lastPay = (s) => pays.find(p => p.sub === s.id || p.name === s.name);
+    v.innerHTML = `
+      <div class="grid kpis">
+        ${kpi('Active subscriptions', subs.length)}
+        ${kpi('Due in 7 days', subs.filter(s => s.nextDue && daysFrom(s.nextDue) <= 7).length, 'Including overdue')}
+        ${kpi('Receipts not shared', pend.length, pend.length ? 'Share to finance for claims' : 'All shared')}
+        ${kpi('Cost per month', [['USD', monthly('USD')], ['RM', monthly('RM')]].filter(x => x[1]).map(x => money(x[1], x[0])).join(' + ') || 'RM 0', 'Yearly plans divided by 12')}
+      </div>
+      <div class="card"><header><div><h3>Subscriptions</h3><p>Press "Mark paid" after paying. The next payment date moves forward and the receipt is added to the list below.</p></div></header>
+        <div class="table-wrap"><table><thead><tr><th>Service</th><th>Plan</th><th class="num">Amount</th><th>Cycle</th><th>Next payment</th><th>Last paid</th><th>Receipt</th><th>PIC</th><th></th></tr></thead>
+        <tbody>${subs.map(s => { const [lbl, tone] = s.nextDue ? dueTone(s) : ['No date', '']; const lp = lastPay(s); return `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.plan || '')}</td><td class="num">${money(s.amount, s.currency)}</td><td>${esc(s.cycle || 'Monthly')}</td>
+          <td>${s.nextDue ? fmtDate(s.nextDue) + ' ' : ''}${pill(lbl, tone)}</td><td>${lp ? fmtDate(lp.paidOn) : '<span class="muted">never</span>'}</td><td>${lp ? pill(lp.receipt === 'Shared' ? 'Shared' : 'Not shared', lp.receipt === 'Shared' ? 'good' : 'serious') : ''}</td><td>${esc(s.paidBy || '')}</td>
+          <td style="white-space:nowrap"><button class="btn sm primary" data-subpaid="${s.id}">Mark paid</button> <button class="btn sm" data-edit="subscriptions:${s.id}">Edit</button></td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">No subscriptions yet. <button class="btn sm primary" id="subStarter">Add Claude, ChatGPT &amp; Brevo</button></td></tr>'}</tbody></table></div></div>
+      <div class="card"><header><div><h3>Receipts not shared yet</h3><p>Download the receipt from the service's billing page and share it with finance, then mark it shared</p></div></header>
+        <div class="table-wrap"><table><thead><tr><th>Service</th><th>Paid on</th><th class="num">Amount</th><th>Paid by</th><th>Waiting</th><th></th></tr></thead>
+        <tbody>${pend.map(p => { const st = Store.list('staff').find(x => x.name === p.paidBy); const msg = `Hi ${p.paidBy || ''}, please share the ${p.name} receipt (paid ${fmtDate(p.paidOn)}, ${money(p.amount, p.currency)}). Thank you!`; const w = -daysFrom(p.paidOn);
+          return `<tr><td><b>${esc(p.name)}</b></td><td>${fmtDate(p.paidOn)}</td><td class="num">${money(p.amount, p.currency)}</td><td>${esc(p.paidBy || '')}</td><td>${pill(w + ' days', w > 7 ? 'critical' : w >= 2 ? 'serious' : 'warning')}</td>
+          <td style="white-space:nowrap"><button class="btn sm primary" data-subrcpt="${p.id}">Receipt shared</button> ${st?.phone ? `<a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${esc(st.phone.replace(/\D/g, ''))}?text=${encodeURIComponent(msg)}">WhatsApp</a>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="6" class="empty">All receipts shared 🎉</td></tr>'}</tbody></table></div></div>
+      <div class="card"><header><h3>Payment history</h3><button class="btn sm" id="csvSub">Export (CSV)</button></header>
+        <div class="table-wrap" style="max-height:420px"><table><thead><tr><th>Paid on</th><th>Service</th><th>Bill date</th><th class="num">Amount</th><th>Paid by</th><th>Receipt</th><th></th></tr></thead>
+        <tbody>${pays.map(p => `<tr><td>${fmtDate(p.paidOn)}</td><td>${esc(p.name)}</td><td>${fmtDate(p.period)}</td><td class="num">${money(p.amount, p.currency)}</td><td>${esc(p.paidBy || '')}</td><td>${pill(p.receipt === 'Shared' ? 'Shared' : 'Not shared', p.receipt === 'Shared' ? 'good' : 'serious')}</td><td><button class="btn sm" data-edit="subpayments:${p.id}">Edit</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">No payments yet</td></tr>'}</tbody></table></div></div>`;
+  },
+  mount(v) {
+    $('#subStarter')?.addEventListener('click', async () => { await Store.saveMany('subscriptions', seedLists().subscriptions.map(({ id, ...r }) => r)).catch(alertErr); toast('Added. Press Edit to fill in the amount and next payment date'); });
+    $('#csvSub').onclick = () => downloadCSV('subscription-payments.csv', Store.list('subpayments'), FIELDS.subpayments.map(f => f[0])); },
+};
+
+// ---------- personal home ----------
+const forMe = (r, me) => !me || !r.owner || /^all/i.test(r.owner) || r.owner === me;
+function homeItems(me) {
+  const mine = (n) => !me || n === me;
+  const items = [];
+  for (const t of Store.list('tasks')) if (t.due && mine(t.assignee)) items.push({ date: t.due, kind: 'task', label: t.title, done: t.status === 'Done', tip: `<b>Task</b>${esc(t.title)}<br>${esc(t.assignee || '')} · ${t.status || 'To do'}`, edit: `tasks:${t.id}` });
+  for (const i of activeIntakes()) if (i.status !== 'Postponed' && (!me || i.trainer === me || i.pic === me)) {
+    for (let d = i.start; d <= (i.end || i.start); d = addDays(d, 1)) items.push({ date: d, kind: 'class', label: i.course, tip: `<b>${esc(i.course)}</b>${esc(i.trainer || 'No trainer')} · ${esc(i.venue || '')}<br>${i.registered || 0} pax`, edit: `intakes:${i.id}` });
+  }
+  for (const r of allReminders()) if (r.due && forMe(r, me)) items.push({ date: r.due, kind: r.auto ? 'alert' : 'rem', label: r.title, tip: `<b>${esc(r.type)}</b>${esc(r.title)}${r.detail ? '<br>' + esc(r.detail) : ''}`, edit: r.auto ? '' : `reminders:${r.id}` });
+  return items;
+}
+VIEWS.home = {
+  title: 'Home',
+  actions: `<button class="btn" data-add="reminders" data-def='{"type":"Meeting"}'>+ Reminder</button><button class="btn primary" id="addTask">+ Task</button>`,
+  render(v) {
+    const meRec = myStaff();
+    if (state.homeWho === undefined) state.homeWho = meRec?.name || '';
+    const me = state.homeWho;
+    const tdy = todayISO(), wk = addDays(tdy, 7);
+    const tasks = Store.list('tasks').filter(t => t.status !== 'Done' && (!me || t.assignee === me)).sort((a, b) => String(a.due || '9').localeCompare(String(b.due || '9')));
+    const rems = allReminders().filter(r => forMe(r, me));
+    const classes = activeIntakes().filter(i => i.status !== 'Postponed' && (!me || i.trainer === me || i.pic === me) && (i.end || i.start) >= tdy && i.start <= wk).sort((a, b) => a.start.localeCompare(b.start));
+    const doneRecent = Store.list('tasks').filter(t => t.status === 'Done' && (!me || t.assignee === me)).sort((a, b) => String(b.doneOn).localeCompare(String(a.doneOn))).slice(0, 5);
+    // calendar
+    const [Y, M] = state.homeMonth ? state.homeMonth.split('-').map(Number) : tdy.split('-').map(Number);
+    const first = new Date(Y, M - 1, 1), last = new Date(Y, M, 0);
+    const startGrid = new Date(first); startGrid.setDate(1 - ((first.getDay() + 6) % 7));
+    const items = homeItems(me);
+    const COL = { task: 'var(--series-1)', class: 'var(--series-3)', rem: 'var(--series-2)', alert: 'var(--critical)' };
+    let cells = '';
+    for (let k = 0; k < 42; k++) {
+      const d = new Date(startGrid); d.setDate(startGrid.getDate() + k);
+      if (k >= 35 && d > last) break;
+      const key = isoD(d), evs = items.filter(x => x.date === key);
+      cells += `<div class="day ${d.getMonth() !== M - 1 ? 'out' : ''} ${key === tdy ? 'today' : ''}"><span class="dnum">${d.getDate()}</span>${evs.slice(0, 4).map(x => `<div class="ev ${x.done ? 'postponed' : ''}" style="background:${COL[x.kind]}" ${x.edit ? `data-edit="${x.edit}"` : ''} data-tip="${esc(x.tip)}">${esc(x.label)}</div>`).join('')}${evs.length > 4 ? `<span class="small muted">+${evs.length - 4} more</span>` : ''}</div>`;
+    }
+    const staffNames = Store.list('staff').map(s => s.name).sort();
+    const hello = new Date().getHours() < 12 ? 'Selamat pagi' : new Date().getHours() < 18 ? 'Selamat petang' : 'Selamat malam';
+    v.innerHTML = `
+      <div class="card"><header><div><h3>${hello}${me ? ', ' + esc(me) : ''} 👋</h3><p>${me ? 'Your tasks, classes and reminders' : 'Everyone\'s tasks, classes and reminders'}${!meRec && Store.backend === 'supabase' ? '. Tip: add your login email to your name in Settings › Staff so this page opens as you.' : ''}</p></div>
+        <label>Showing<select id="homeWho"><option value="">Whole team</option>${staffNames.map(n => `<option ${n === me ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label></header></div>
+      <div class="grid kpis">
+        ${kpi('Open tasks', tasks.length, `${tasks.filter(t => t.due && t.due < tdy).length} overdue`)}
+        ${kpi('Due today', tasks.filter(t => t.due === tdy).length + rems.filter(r => r.due <= tdy).length, 'Tasks and reminders')}
+        ${kpi('Classes in the next 7 days', classes.length, me ? 'As trainer or PIC' : '')}
+        ${kpi('Reminders in 7 days', rems.filter(r => r.due <= wk).length)}
+      </div>
+      <div class="grid two">
+        <div class="card"><header><h3>${me ? 'My tasks' : 'Team tasks'}</h3></header>
+          ${tasks.map(t => { const d = t.due ? daysFrom(t.due) : null; const tone = d === null ? '' : d < 0 ? 'critical' : d === 0 ? 'serious' : d <= 3 ? 'warning' : 'info';
+            return `<div class="rem"><div class="when">${t.due ? `<b>${fmtShort(t.due)}</b><br>${relDay(t.due)}` : '<span class="muted">No date</span>'}</div><div class="body"><b>${esc(t.title)}</b><span>${t.priority === 'High' ? pill('High', 'critical') + ' ' : ''}${pill(t.status || 'To do', tone)}${!me && t.assignee ? ' · ' + esc(t.assignee) : ''}${t.assignedBy && t.assignedBy !== t.assignee ? ' · from ' + esc(t.assignedBy) : ''}${t.notes ? ' · ' + esc(t.notes) : ''}</span></div>
+            <div style="display:flex;gap:4px"><button class="btn sm primary" data-tdone="${t.id}">Done</button><button class="btn sm" data-edit="tasks:${t.id}">Edit</button></div></div>`; }).join('') || '<div class="empty">No open tasks 🎉</div>'}
+          ${doneRecent.length ? `<p class="small muted" style="margin:12px 0 4px">Recently done</p>${doneRecent.map(t => `<div class="small muted">✓ ${esc(t.title)}${!me && t.assignee ? ' · ' + esc(t.assignee) : ''}</div>`).join('')}` : ''}</div>
+        <div class="card"><header><h3>Reminders &amp; deadlines</h3><a class="btn sm" href="#reminders">All reminders</a></header>
+          ${rems.filter(r => r.due <= addDays(tdy, 14)).slice(0, 12).map(remRow).join('') || '<div class="empty">Nothing in the next 2 weeks</div>'}</div>
+      </div>
+      <div class="card"><header>
+        <div class="filters"><button class="btn" id="hPrev">‹</button><h3 style="min-width:150px;text-align:center">${first.toLocaleDateString('en-MY', { month: 'long', year: 'numeric' })}</h3><button class="btn" id="hNext">›</button><button class="btn sm" id="hToday">Today</button></div>
+        <div class="legend"><span><i style="background:${COL.task}"></i>Task</span><span><i style="background:${COL.class}"></i>Class</span><span><i style="background:${COL.rem}"></i>Meeting / reminder</span><span><i style="background:${COL.alert}"></i>Deadline alert</span></div></header>
+        <div class="cal">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(d => `<div class="dow">${d}</div>`).join('')}${cells}</div></div>`;
+  },
+  mount(v) {
+    $('#homeWho').onchange = (e) => { state.homeWho = e.target.value; render(); };
+    const mv = (n) => { const base = state.homeMonth || todayISO().slice(0, 7); const [y, m] = base.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); state.homeMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; render(); };
+    $('#hPrev').onclick = () => mv(-1); $('#hNext').onclick = () => mv(1); $('#hToday').onclick = () => { state.homeMonth = ''; render(); };
+    $('#addTask').onclick = () => openForm('tasks', {}, { assignee: state.homeWho || myStaff()?.name || '', assignedBy: myStaff()?.name || '', status: 'To do', priority: 'Normal', due: todayISO() });
   },
 };
 
@@ -874,7 +1019,7 @@ VIEWS.settings = {
       for (const k of ['salesLines', 'targets', 'intakes', 'leads', 'reminders', 'pettycash', 'documents']) await Store.clearKind(k);
       await Store.save('settings', { ...(Store.get('settings', 'app') || {}), id: 'app', demo: false }); toast('Sample records cleared');
     });
-    $('#loadLists')?.addEventListener('click', async () => { const l = seedLists(); for (const k of ['courses', 'staff', 'trainers']) if (!Store.list(k).length) await Store.saveMany(k, l[k].map(({ id, ...r }) => r)); toast('Starter lists loaded'); });
+    $('#loadLists')?.addEventListener('click', async () => { const l = seedLists(); for (const k of ['courses', 'staff', 'trainers', 'subscriptions']) if (!Store.list(k).length) await Store.saveMany(k, l[k].map(({ id, ...r }) => r)); toast('Starter lists loaded'); });
     $('#load2027').onclick = async () => {
       const have = new Set(Store.list('intakes').map(i => i.course + '|' + i.start));
       const rows = CALENDAR_2027.map(([code, a, b]) => { const c = Store.list('courses').find(x => x.code === code) || COURSES.find(x => x.code === code); return { course: c.name, client: 'Public', start: '2027-' + a, end: '2027-' + b, venue: 'MKRS Training Institute, Bangi', trainer: '', pic: '', capacity: code === 'WAH' ? 25 : 16, registered: 0, attended: 0, status: 'Confirmed', payment: 'Not invoiced', catering: 'Not arranged', source: 'calendar2027' }; }).filter(r => !have.has(r.course + '|' + r.start));
@@ -1016,10 +1161,10 @@ function downloadCSV(name, rows, cols) {
 }
 
 // ---------- router ----------
-let route = 'overview';
+let route = 'home';
 function render() {
   editing = false;
-  const view = VIEWS[route] || VIEWS.overview;
+  const view = VIEWS[route] || VIEWS.home;
   $('#pageTitle').textContent = view.title;
   $('#pageActions').innerHTML = view.actions || '';
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.route === route));
@@ -1032,9 +1177,11 @@ function render() {
   const pc = sum(pendingReceiptsByStaff(), 'count');
   const cpc = cpReminders().filter(r => daysFrom(r.due) <= 7).length;
   $('#cpBadge').textContent = cpc; $('#cpBadge').classList.toggle('hidden', !cpc);
+  const sbc = subReminders().filter(r => daysFrom(r.due) <= 0).length;
+  $('#subBadge').textContent = sbc; $('#subBadge').classList.toggle('hidden', !sbc);
   $('#pcBadge').textContent = pc; $('#pcBadge').classList.toggle('hidden', !pc);
 }
-function go() { route = (location.hash || '#overview').slice(1); $('#sidebar').classList.remove('open'); hideTip(); render(); window.scrollTo(0, 0); }
+function go() { route = (location.hash || '#home').slice(1); $('#sidebar').classList.remove('open'); hideTip(); render(); window.scrollTo(0, 0); }
 window.addEventListener('hashchange', go);
 $('#menuBtn').onclick = () => $('#sidebar').classList.toggle('open');
 let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => !editing && render(), 200); });

@@ -17,6 +17,7 @@ export function seedLists() {
       ['Zul Fikry', 'Trainer'], ['Vinix', 'Trainer'], ['Anis Fadhli', 'Director'], ['Fazlin', 'Trainer'],
     ].map(([name, role]) => ({ id: id(), name, role, phone: '', email: '' })),
     trainers: ['Zul Fikry', 'Vinix', 'Fazlin', 'Anis Fadhli'].map(name => ({ id: id(), name, phone: '', expertise: '' })),
+    subscriptions: ['Claude', 'ChatGPT', 'Brevo'].map(name => ({ id: id(), name, plan: '', amount: '', currency: 'USD', cycle: 'Monthly', nextDue: '', paidBy: '', status: 'Active' })),
   };
 }
 
@@ -91,5 +92,13 @@ export function seedData() {
     amount: Math.round(10 + rnd() * 240), receipt: rnd() < 0.6 ? 'Submitted' : 'Pending', notes: '',
   }));
 
-  return { ...lists, salesLines, targets, intakes, leads, reminders, pettycash, documents: [] };
+  const amt = { Claude: 20, ChatGPT: 20, Brevo: 25 };
+  const subscriptions = lists.subscriptions.map((x, n) => ({ ...x, plan: x.name === 'Brevo' ? 'Starter' : 'Pro / Plus', amount: amt[x.name], nextDue: iso(addDays(today, [-1, 4, 16][n])), paidBy: ['Iskandar', 'Amalina', 'Iskandar'][n] }));
+  const subpayments = subscriptions.map((x, n) => ({ id: id(), sub: x.id, name: x.name, period: iso(addDays(today, [-31, -26, -14][n])), amount: x.amount, currency: 'USD', paidOn: iso(addDays(today, [-31, -26, -14][n])), paidBy: x.paidBy, receipt: n === 0 ? 'Shared' : 'Pending' }));
+  const tasks = [
+    ['Update intake list for January classes', 'Juliza', 1, 'High'], ['Follow up quotation with MAIWP', 'Farhan', 0, 'High'], ['Prepare certificates for last week\'s BSE class', 'Fatin', 3, 'Normal'],
+    ['Post January course promo on social media', 'Iskandar', 2, 'Normal'], ['Reconcile petty cash for December', 'Amalina', -1, 'High'], ['Check scaffold tubes & PPE stock', 'Zul Fikry', 5, 'Normal'],
+    ['Review monthly sales slides', 'Anis Fadhli', 4, 'Normal'], ['Book training room for CIDB class', 'Juliza', 6, 'Low'],
+  ].map(([title, assignee, d, priority]) => ({ id: id(), title, assignee, due: iso(addDays(today, d)), priority, status: d < 2 ? 'In progress' : 'To do', assignedBy: 'Anis Fadhli', notes: '' }));
+  return { ...lists, subscriptions, subpayments, tasks, salesLines, targets, intakes, leads, reminders, pettycash, documents: [] };
 }
